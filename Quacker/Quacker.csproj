@@ -45,9 +45,32 @@
       ReferenceOutputAssembly="false"
       Condition="$(BuiltInMonoRepo) == 'true'"
     />
+    <!--
+      Pasted's generator runs on Firebreak's Result pipeline, so Firebreak.dll
+      has to be in the compiler process alongside Pasted.dll. Packing it is not
+      needed here: Quacker.dll carries the generated attribute as a string, and
+      never calls into Firebreak.
+    -->
+    <PackageReference
+      Include="Firebreak"
+      PrivateAssets="all"
+      Condition="$(BuiltInMonoRepo) != 'true'"
+    />
+    <ProjectReference
+      Include="..\..\Firebreak\src\Firebreak\Firebreak.csproj"
+      OutputItemType="Analyzer"
+      PrivateAssets="all"
+      Condition="$(BuiltInMonoRepo) == 'true'"
+    />
   </ItemGroup>
   <!-- embedded files -->
   <ItemGroup>
     <AdditionalFiles Include="**/*.Source.cs" />
+  </ItemGroup>
+  <!-- the attribute is handed to consumers as generated source, so compiling it
+     into the library too just gives the same type twice and CS0436 in projects
+     that reference this one -->
+  <ItemGroup>
+    <Compile Remove="**/*.Source.cs" />
   </ItemGroup>
 </Project>
