@@ -16,19 +16,21 @@ public sealed class SourceGenerator : IIncrementalGenerator
 {
     private const string DefaultNamespace = nameof(Quacker);
 
+    // the attribute is emitted into the consumer, not compiled into this library,
+    // so its name is spelled out here rather than taken from a type
+    private const string AttributeName = "DuckTypedAttribute";
+    private const string AttributeMetadataName = DefaultNamespace + "." + AttributeName;
+
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         context.RegisterPostInitializationOutput(ctx =>
-            ctx.AddSource(
-                $"{nameof(DuckTypedAttribute)}.g",
-                EmbeddedFiles.DuckTypedAttribute_Source
-            )
+            ctx.AddSource($"{AttributeName}.g", EmbeddedFiles.DuckTypedAttribute_Source)
         );
 
         var annotatedMethodsRaw = context
             .SyntaxProvider.ForAttributeWithMetadataName(
-                $"{DefaultNamespace}.{nameof(DuckTypedAttribute)}",
+                AttributeMetadataName,
                 static (node, _) => node is TypeParameterSyntax,
                 static (ctx, _) =>
                 {
@@ -190,7 +192,7 @@ public sealed class SourceGenerator : IIncrementalGenerator
                 if (
                     string.Equals(
                         attrName,
-                        $"global::{DefaultNamespace}.{nameof(DuckTypedAttribute)}",
+                        $"global::{AttributeMetadataName}",
                         StringComparison.Ordinal
                     )
                 )

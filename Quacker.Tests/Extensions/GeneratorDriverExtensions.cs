@@ -10,7 +10,7 @@ public sealed class TestAdditionalFile(string path, SourceText text) : Additiona
 {
     public override string Path => path;
 
-    public override SourceText GetText(CancellationToken cancellationToken)
+    public override SourceText GetText(CancellationToken cancellationToken = default)
     {
         return text;
     }
