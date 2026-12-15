@@ -9,7 +9,7 @@ public interface IJsonSerializable
 
 public class Widget
 {
-    public string Name { get; set; }
+    public string Name { get; set; } = string.Empty;
     public int Id { get; set; }
 
     public JsonElement ToJson() => JsonSerializer.SerializeToElement(this);
@@ -17,7 +17,7 @@ public class Widget
 
 public class Dohicky
 {
-    public string Name { get; set; }
+    public string Name { get; set; } = string.Empty;
     public int Id { get; set; }
 
     public JsonElement ToJson() => JsonSerializer.SerializeToElement(this);
