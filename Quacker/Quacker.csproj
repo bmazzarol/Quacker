@@ -5,9 +5,9 @@
     <Title>Quacker</Title>
     <Description>Compile time Duck typing for C#</Description>
     <PackageTags>C#, Duck typing, Go Interfaces, Python Protocals, Rust Traits</PackageTags>
-    <PackageProjectUrl>https://bmazzarol.github.io/Ductape</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/bmazzarol/Ductape</RepositoryUrl>
-    <PackageIcon>glue-icon.png</PackageIcon>
+    <PackageProjectUrl>https://github.com/bmazzarol/Quacker</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/bmazzarol/Quacker</RepositoryUrl>
+    <PackageIcon>duck-icon.png</PackageIcon>
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
     <IsRoslynComponent>true</IsRoslynComponent>
