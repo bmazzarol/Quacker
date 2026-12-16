@@ -18,5 +18,26 @@
       OutputItemType="Analyzer"
       ReferenceOutputAssembly="true"
     />
+    <!--
+      Roslyn needs every assembly the generator depends on as an analyzer
+      reference, otherwise the generator fails to initialise.
+    -->
+    <ProjectReference
+      Include="..\..\Firebreak\src\Firebreak\Firebreak.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="true"
+      Condition="$(BuiltInMonoRepo) == 'true'"
+    />
+    <!--
+      Quacker keeps Firebreak private, so it is not a transitive dependency of
+      the generator package. The tests build the driver in process, which means
+      the assembly has to be in the test output folder as well.
+    -->
+    <PackageReference
+      Include="Firebreak"
+      PrivateAssets="all"
+      IncludeAssets="runtime"
+      Condition="$(BuiltInMonoRepo) != 'true'"
+    />
   </ItemGroup>
 </Project>
