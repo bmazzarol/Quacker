@@ -1,0 +1,24 @@
+﻿{
+  Diagnostics: [
+    {
+      Location: /*
+        var sb = new StringBuilder();
+        AppendTo(sb, "Hello");
+        ^^^^^^^^^^^^^^^^^^^^^
+        
+*/
+ : (30,8)-(30,29),
+      Message: AppendTo is called with an argument that has no type for the duck typed parameter T, so Quacker has no concrete type to specialise,
+      Severity: Warning,
+      WarningLevel: 1,
+      Descriptor: {
+        Id: QUACKER009,
+        Title: Duck typed call site argument has no type,
+        MessageFormat: {0} is called with an argument that has no type for the duck typed parameter {1}, so Quacker has no concrete type to specialise,
+        Category: Quacker,
+        DefaultSeverity: Warning,
+        IsEnabledByDefault: true
+      }
+    }
+  ]
+}
