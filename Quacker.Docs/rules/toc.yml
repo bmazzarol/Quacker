@@ -1,0 +1,27 @@
+items:
+  - name: Overview
+    href: index.md
+  - name: (QUACKER001) Duck typed parameter is not used
+    href: QUACKER001.md
+  - name: (QUACKER002) Duck typed method in an interface
+    href: QUACKER002.md
+  - name: (QUACKER003) Duck typed method is not in a type
+    href: QUACKER003.md
+  - name: (QUACKER004) Declaring type is not partial
+    href: QUACKER004.md
+  - name: (QUACKER005) By reference parameter
+    href: QUACKER005.md
+  - name: (QUACKER006) Type parameter outside the parameters
+    href: QUACKER006.md
+  - name: (QUACKER007) Generator failure
+    href: QUACKER007.md
+  - name: (QUACKER008) Call site passes a type parameter
+    href: QUACKER008.md
+  - name: (QUACKER009) Call site has no type
+    href: QUACKER009.md
+  - name: (QUACKER010) Overload already exists
+    href: QUACKER010.md
+  - name: (QUACKER011) Method has no body
+    href: QUACKER011.md
+  - name: (QUACKER012) Other type parameters
+    href: QUACKER012.md

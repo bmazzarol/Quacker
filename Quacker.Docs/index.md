@@ -82,7 +82,7 @@ public static void Wrap<U>(U value)
 ```
 
 Every rule the generator applies is listed in
-[diagnostics](articles/diagnostics.md).
+[diagnostics](rules/index.md).
 
 ## Read next
 
@@ -91,5 +91,5 @@ Every rule the generator applies is listed in
   to look like for the generator to copy it.
 - [Call sites](articles/call-sites.md) - extension methods, default arguments
   and type parameters nested inside other types.
-- [Diagnostics](articles/diagnostics.md) - every rule, its severity and the fix.
+- [Diagnostics](rules/index.md) - every rule, its severity and the fix.
 - [Limits](articles/limits.md) - what Quacker does not do.

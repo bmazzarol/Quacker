@@ -8,6 +8,6 @@ items:
   - name: Call Sites
     href: articles/call-sites.md
   - name: Diagnostics
-    href: articles/diagnostics.md
+    href: rules/
   - name: Limits
     href: articles/limits.md
