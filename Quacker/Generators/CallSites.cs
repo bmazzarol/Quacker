@@ -44,7 +44,7 @@ internal static class CallSites
             () => Resolve(invocation, model, token),
             invocation,
             QuackerDiagnostics.GeneratorFailure,
-            ImmutableArray.Create(invocation.Expression.ToString())
+            invocation.Expression.ToString()
         );
     }
 

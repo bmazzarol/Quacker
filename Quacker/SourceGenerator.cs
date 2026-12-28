@@ -106,7 +106,7 @@ public sealed class SourceGenerator : IIncrementalGenerator
                                 () => OverloadEmitter.Render(overload, signature),
                                 null,
                                 QuackerDiagnostics.GeneratorFailure,
-                                ImmutableArray.Create($"{overload.MethodName}({overload.TypeName})")
+                                $"{overload.MethodName}({overload.TypeName})"
                             )
                         );
                     }

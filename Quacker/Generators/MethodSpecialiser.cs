@@ -41,7 +41,7 @@ internal static class MethodSpecialiser
             () => Analyse(keyed, callSites, declaration, cancellationToken),
             declaration,
             QuackerDiagnostics.GeneratorFailure,
-            ImmutableArray.Create(keyed.Method.Name)
+            keyed.Method.Name
         );
     }
 
