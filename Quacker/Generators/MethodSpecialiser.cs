@@ -101,8 +101,8 @@ internal static class MethodSpecialiser
 
     /// <summary>
     /// The declaration as the method body Quacker copies. A declaration that
-    /// is not a method has nothing to copy, so the stage fails rather than
-    /// guessing.
+    /// is not a method has nothing to copy, so the stage narrows it with
+    /// <c>FirebreakPipeline.Cast</c> and fails rather than guessing.
     /// </summary>
     private static Result<MethodDeclarationSyntax> MethodBodyOf(
         Result<SyntaxNode?> declared,
@@ -110,11 +110,10 @@ internal static class MethodSpecialiser
     )
     {
         return declared.FlatMap(decl =>
-            decl is MethodDeclarationSyntax body
-                ? FirebreakPipeline.Ok(body)
-                : FirebreakPipeline.Err<MethodDeclarationSyntax>(
-                    Failure(QuackerDiagnostics.GeneratorFailure, decl, method.Name)
-                )
+            FirebreakPipeline.Cast<MethodDeclarationSyntax>(
+                decl,
+                Failure(QuackerDiagnostics.GeneratorFailure, decl, method.Name)
+            )
         );
     }
 
