@@ -90,11 +90,9 @@ public sealed class SourceGenerator : IIncrementalGenerator
                             // the second one is not generated and the author needs
                             // to know about it.
                             spc.ReportDiagnostics(
-                                ImmutableArray.Create(
-                                    GenerationError.Unlocated(
-                                        QuackerDiagnostics.OverloadAlreadyExists,
-                                        $"{overload.MethodName} already has an overload taking {string.Join(", ", signature.Parameters.Select(static parameter => parameter.Type))}"
-                                    )
+                                GenerationError.Unlocated(
+                                    QuackerDiagnostics.OverloadAlreadyExists,
+                                    $"{overload.MethodName} already has an overload taking {string.Join(", ", signature.Parameters.Select(static parameter => parameter.Type))}"
                                 )
                             );
 
@@ -108,7 +106,7 @@ public sealed class SourceGenerator : IIncrementalGenerator
                                 () => OverloadEmitter.Render(overload, signature),
                                 null,
                                 QuackerDiagnostics.GeneratorFailure,
-                                ImmutableArray.Create($"{overload.MethodName}({overload.TypeName})")
+                                $"{overload.MethodName}({overload.TypeName})"
                             )
                         );
                     }
