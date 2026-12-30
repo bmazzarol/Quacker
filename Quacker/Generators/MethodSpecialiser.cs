@@ -1,12 +1,9 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Text;
 using Firebreak;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Text;
 using Quacker.Models;
 
 namespace Quacker.Generators;
@@ -157,7 +154,8 @@ internal static class MethodSpecialiser
 
             foreach (
                 var name in duckTypedNames.Where(name =>
-                    Mentions(display, name) || Mentions(@default ?? string.Empty, name)
+                    TypeSubstitution.Mentions(display, name)
+                    || TypeSubstitution.Mentions(@default ?? string.Empty, name)
                 )
             )
             {
@@ -301,8 +299,8 @@ internal static class MethodSpecialiser
             }
         }
 
-        var headers = DeclaringTypeHeaders(method, cancellationToken);
-        var usings = DeclaringFileUsings(body);
+        var headers = DeclaringSource.DeclaringTypeHeaders(method, cancellationToken);
+        var usings = DeclaringSource.DeclaringFileUsings(body);
 
         var conflicts = new List<GenerationError>();
         var signatures = Signatures(
@@ -320,9 +318,9 @@ internal static class MethodSpecialiser
             method.ContainingType.Name,
             method.Name,
             headers,
-            NamespaceName(method),
+            DeclaringSource.NamespaceName(method),
             EquatableArray<string>.Create(usings),
-            AccessibilityOf(method),
+            DeclaringSource.AccessibilityOf(method),
             method.IsStatic,
             method.IsAsync,
             method.IsExtensionMethod,
@@ -333,7 +331,7 @@ internal static class MethodSpecialiser
                     parameter.IsParams
                 ))
             ),
-            Body(body),
+            DeclaringSource.Body(body),
             EquatableArray<OverloadSignature>.Create(signatures),
             EquatableArray<GenerationError>.Create(conflicts)
         );
@@ -492,7 +490,7 @@ internal static class MethodSpecialiser
             {
                 parameters.Add(
                     new ParameterSignature(
-                        Substitute(types[index], filled),
+                        TypeSubstitution.Substitute(types[index], filled),
                         DefaultValue(declaration, index, filled)
                     )
                 );
@@ -554,100 +552,13 @@ internal static class MethodSpecialiser
             return null;
         }
 
-        var text = Substitute(value.ToString(), filled);
+        var text = TypeSubstitution.Substitute(value.ToString(), filled);
 
         // a duck typed parameter accepts null, so a default of `default` or
         // `null` stays a null default in the copy. Against a concrete reference
         // type that is a null in a non nullable slot, which the compiler warns
         // about. The forgiveness operator says the copy means it.
         return text is "default" or "null" ? text + "!" : text;
-    }
-
-    /// <summary>
-    /// The duck typed names in a parameter type or default value written with the
-    /// types the call site supplied.
-    /// </summary>
-    private static string Substitute(
-        string text,
-        IReadOnlyCollection<(string Name, string Type)> filled
-    )
-    {
-        foreach (var (name, type) in filled)
-        {
-            text = ReplaceToken(text, name, type);
-        }
-
-        return text;
-    }
-
-    /// <summary>
-    /// One identifier in a display string written with the type it was filled
-    /// with. Identifiers either side of it are left alone, so Task is never
-    /// mistaken for T.
-    /// </summary>
-    private static string ReplaceToken(string text, string name, string replacement)
-    {
-        var builder = new StringBuilder(text.Length);
-        var index = 0;
-
-        while (index < text.Length)
-        {
-            if (IsIdentifierStart(text[index]))
-            {
-                var end = index;
-
-                while (end < text.Length && IsIdentifierPart(text[end]))
-                {
-                    end++;
-                }
-
-                var token = text.Substring(index, end - index);
-                builder.Append(
-                    string.Equals(token, name, StringComparison.Ordinal) ? replacement : token
-                );
-                index = end;
-                continue;
-            }
-
-            builder.Append(text[index]);
-            index++;
-        }
-
-        return builder.ToString();
-    }
-
-    /// <summary>
-    /// Whether a display string contains an identifier on its own. Task is not a
-    /// match for T, and List&lt;T&gt; is a match for T.
-    /// </summary>
-    private static bool Mentions(string text, string name)
-    {
-        var index = text.IndexOf(name, StringComparison.Ordinal);
-
-        while (index >= 0)
-        {
-            var before = index == 0 ? '\0' : text[index - 1];
-            var after = index + name.Length >= text.Length ? '\0' : text[index + name.Length];
-
-            if (!IsIdentifierPart(before) && !IsIdentifierPart(after))
-            {
-                return true;
-            }
-
-            index = text.IndexOf(name, index + 1, StringComparison.Ordinal);
-        }
-
-        return false;
-    }
-
-    private static bool IsIdentifierStart(char value)
-    {
-        return char.IsLetter(value) || value == '_';
-    }
-
-    private static bool IsIdentifierPart(char value)
-    {
-        return char.IsLetterOrDigit(value) || value == '_';
     }
 
     /// <summary>
@@ -699,74 +610,6 @@ internal static class MethodSpecialiser
         }
 
         return false;
-    }
-
-    /// <summary>
-    /// The text of every type the method sits in, outermost first. Each one has
-    /// to be partial or the generated declaration is a duplicate.
-    /// </summary>
-    private static EquatableArray<string> DeclaringTypeHeaders(
-        IMethodSymbol method,
-        CancellationToken cancellationToken
-    )
-    {
-        var types = new List<ITypeSymbol>();
-        var symbol = method.ContainingSymbol;
-
-        while (symbol is ITypeSymbol type)
-        {
-            types.Add(type);
-            symbol = type.ContainingSymbol;
-        }
-
-        types.Reverse();
-
-        var headers = new List<string>(types.Count);
-
-        foreach (var type in types)
-        {
-            var declaration = PartialDeclaration(type, cancellationToken);
-
-            if (declaration is null)
-            {
-                var blame = type
-                    .DeclaringSyntaxReferences.FirstOrDefault()
-                    ?.GetSyntax(cancellationToken);
-                throw Fail(Diagnostics.DeclaringTypeIsNotPartial, blame, type.Name);
-            }
-
-            headers.Add(Header(declaration, cancellationToken));
-        }
-
-        return EquatableArray<string>.Create(headers);
-    }
-
-    private static TypeDeclarationSyntax? PartialDeclaration(
-        ITypeSymbol type,
-        CancellationToken cancellationToken
-    )
-    {
-        foreach (var reference in type.DeclaringSyntaxReferences)
-        {
-            if (
-                reference.GetSyntax(cancellationToken) is TypeDeclarationSyntax declaration
-                && declaration.Modifiers.Any(SyntaxKind.PartialKeyword)
-            )
-            {
-                return declaration;
-            }
-        }
-
-        return null;
-    }
-
-    private static string Header(TypeDeclarationSyntax type, CancellationToken cancellationToken)
-    {
-        var text = type.SyntaxTree.GetText(cancellationToken);
-        var start = type.GetFirstToken(includeZeroWidth: true).FullSpan.Start;
-        var end = type.OpenBraceToken.Span.End;
-
-        return text.ToString(new TextSpan(start, end - start));
     }
 
     /// <summary>
@@ -826,77 +669,9 @@ internal static class MethodSpecialiser
         return method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken);
     }
 
-    private static string Body(MethodDeclarationSyntax declaration)
-    {
-        if (declaration.Body is not null)
-        {
-            return declaration.Body.ToFullString();
-        }
-
-        // an expression body becomes a block so the generated method reads like
-        // the one it was copied from
-        var expression = declaration.ExpressionBody?.Expression.ToString() ?? string.Empty;
-
-        return string.Equals(declaration.ReturnType.ToString(), "void", StringComparison.Ordinal)
-            ? $" {{ {expression}; }}"
-            : $" {{ return {expression}; }}";
-    }
-
-    private static string NamespaceName(IMethodSymbol method)
-    {
-        var namespaceSymbol = method.ContainingNamespace;
-
-        return namespaceSymbol is null || namespaceSymbol.IsGlobalNamespace
-            ? string.Empty
-            : namespaceSymbol.ToDisplayString();
-    }
-
-    /// <summary>
-    /// The using directives of the file the method was written in.
-    /// </summary>
-    /// <remarks>
-    /// The body is replayed word for word, so a name the author wrote as
-    /// <c>Console</c> only compiles in the generated copy if the import that
-    /// made it resolve is in scope there too.
-    /// </remarks>
-    private static IEnumerable<string> DeclaringFileUsings(SyntaxNode declaration)
-    {
-        if (declaration.SyntaxTree.GetRoot() is not CompilationUnitSyntax root)
-        {
-            return Enumerable.Empty<string>();
-        }
-
-        return root
-            .Usings.Select(static usingDirective => usingDirective.ToString())
-            .Distinct(StringComparer.Ordinal);
-    }
-
-    private static string AccessibilityOf(IMethodSymbol method)
-    {
-        return method.DeclaredAccessibility switch
-        {
-            Accessibility.Public => "public",
-            Accessibility.Internal => "internal",
-            Accessibility.Private => "private",
-            Accessibility.Protected => "protected",
-            Accessibility.ProtectedOrInternal => "protected internal",
-            Accessibility.ProtectedAndInternal => "private protected",
-            _ => string.Empty,
-        };
-    }
-
     private static bool IsDuckTyped(ITypeParameterSymbol parameter)
     {
         return DuckTypedMethods.IsDuckTyped(parameter);
-    }
-
-    private static LocatedFailureException Fail(
-        DiagnosticDescriptor descriptor,
-        SyntaxNode? node,
-        params string[] messageArgs
-    )
-    {
-        return new LocatedFailureException(GenerationError.AtFormat(descriptor, node, messageArgs));
     }
 
     /// <summary>
