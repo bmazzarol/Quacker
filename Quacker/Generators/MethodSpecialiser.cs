@@ -40,7 +40,7 @@ internal static class MethodSpecialiser
         // Analyse is a Result pipeline now, so its failure is a value. Unwrap
         // throws it back as a LocatedFailureException at this boundary, and
         // Capture turns it into the diagnostic, keeping the located payload.
-        return FirebreakPipeline.Capture(
+        return Result.Capture(
             () => Analyse(keyed, callSites, declaration, cancellationToken).Unwrap(),
             declaration,
             QuackerDiagnostics.GeneratorFailure,
@@ -62,7 +62,7 @@ internal static class MethodSpecialiser
         // when the method is not the shape Quacker can specialise. A stage
         // that already failed passes through untouched, so a guard never
         // double-reports.
-        var declared = FirebreakPipeline
+        var declared = Result
             .Ok(declaration)
             .Guard(decl =>
                 decl is not null
@@ -102,7 +102,7 @@ internal static class MethodSpecialiser
     /// <summary>
     /// The declaration as the method body Quacker copies. A declaration that
     /// is not a method has nothing to copy, so the stage narrows it with
-    /// <c>FirebreakPipeline.Cast</c> and fails rather than guessing.
+    /// <c>Result.Cast</c> and fails rather than guessing.
     /// </summary>
     private static Result<MethodDeclarationSyntax> MethodBodyOf(
         Result<SyntaxNode?> declared,
@@ -110,7 +110,7 @@ internal static class MethodSpecialiser
     )
     {
         return declared.FlatMap(decl =>
-            FirebreakPipeline.Cast<MethodDeclarationSyntax>(
+            Result.Cast<MethodDeclarationSyntax>(
                 decl,
                 Failure(QuackerDiagnostics.GeneratorFailure, decl, method.Name)
             )
@@ -129,7 +129,7 @@ internal static class MethodSpecialiser
         MethodDeclarationSyntax body
     )
     {
-        return FirebreakPipeline.Validate(
+        return Result.Validate(
             body,
             candidate => UnfillableDuckTypedName(method, candidate),
             candidate => ByReferenceParameter(method, candidate),

@@ -102,7 +102,7 @@ public sealed class SourceGenerator : IIncrementalGenerator
                         spc.AddSourceOrReport(
                             hintNames,
                             OverloadEmitter.HintName(overload, signature),
-                            FirebreakPipeline.Capture(
+                            Result.Capture(
                                 () => OverloadEmitter.Render(overload, signature),
                                 null,
                                 QuackerDiagnostics.GeneratorFailure,

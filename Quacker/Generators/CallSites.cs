@@ -40,7 +40,7 @@ internal static class CallSites
         CancellationToken token
     )
     {
-        return FirebreakPipeline.Capture(
+        return Result.Capture(
             () => Resolve(invocation, model, token),
             invocation,
             QuackerDiagnostics.GeneratorFailure,
