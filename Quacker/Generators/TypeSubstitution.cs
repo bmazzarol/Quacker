@@ -20,17 +20,57 @@ internal static class TypeSubstitution
     /// <param name="text">The display string to rewrite.</param>
     /// <param name="filled">Each duck typed name and the type that fills it.</param>
     /// <returns>The rewritten display string.</returns>
+    /// <remarks>
+    /// One pass over the text and one buffer. Rewriting the string once per
+    /// filled name would allocate a buffer and an intermediate string for every
+    /// name, and a parameter type can name several of them.
+    /// </remarks>
     public static string Substitute(
         string text,
         IReadOnlyCollection<(string Name, string Type)> filled
     )
     {
-        foreach (var (name, type) in filled)
+        var builder = new StringBuilder(text.Length);
+        var index = 0;
+
+        while (index < text.Length)
         {
-            text = ReplaceToken(text, name, type);
+            if (!IsIdentifierStart(text[index]))
+            {
+                builder.Append(text[index]);
+                index++;
+                continue;
+            }
+
+            var end = index;
+
+            while (end < text.Length && IsIdentifierPart(text[end]))
+            {
+                end++;
+            }
+
+            builder.Append(Fill(text.Substring(index, end - index), filled));
+            index = end;
         }
 
-        return text;
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// The type a filled duck typed name stands for, or the identifier itself
+    /// when no fill matches it.
+    /// </summary>
+    private static string Fill(string token, IReadOnlyCollection<(string Name, string Type)> filled)
+    {
+        foreach (var (name, type) in filled)
+        {
+            if (string.Equals(token, name, StringComparison.Ordinal))
+            {
+                return type;
+            }
+        }
+
+        return token;
     }
 
     /// <summary>
@@ -59,42 +99,6 @@ internal static class TypeSubstitution
         }
 
         return false;
-    }
-
-    /// <summary>
-    /// One identifier in a display string written with the type it was filled
-    /// with. Identifiers either side of it are left alone, so <c>Task</c> is
-    /// never mistaken for <c>T</c>.
-    /// </summary>
-    private static string ReplaceToken(string text, string name, string replacement)
-    {
-        var builder = new StringBuilder(text.Length);
-        var index = 0;
-
-        while (index < text.Length)
-        {
-            if (IsIdentifierStart(text[index]))
-            {
-                var end = index;
-
-                while (end < text.Length && IsIdentifierPart(text[end]))
-                {
-                    end++;
-                }
-
-                var token = text.Substring(index, end - index);
-                builder.Append(
-                    string.Equals(token, name, StringComparison.Ordinal) ? replacement : token
-                );
-                index = end;
-                continue;
-            }
-
-            builder.Append(text[index]);
-            index++;
-        }
-
-        return builder.ToString();
     }
 
     private static bool IsIdentifierStart(char value)

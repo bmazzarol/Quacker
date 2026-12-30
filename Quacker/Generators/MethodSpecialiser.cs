@@ -89,7 +89,8 @@ internal static class MethodSpecialiser
         // style did.
         return from body in MethodBodyOf(declared, method)
             from shape in Shape(method, body)
-            select BuildOverload(keyed, callSites, shape, cancellationToken);
+            from overload in BuildOverload(keyed, callSites, shape, cancellationToken)
+            select overload;
     }
 
     /// <summary>
@@ -260,7 +261,7 @@ internal static class MethodSpecialiser
     {
         return new HashSet<string>(
             method
-                .TypeParameters.Where(static parameter => IsDuckTyped(parameter))
+                .TypeParameters.Where(static parameter => DuckTypedMethods.IsDuckTyped(parameter))
                 .Select(static parameter => parameter.Name),
             StringComparer.Ordinal
         );
@@ -273,7 +274,7 @@ internal static class MethodSpecialiser
     /// the call sites ask for, with the conflicts a call site could not fill
     /// reported beside them.
     /// </summary>
-    private static DuckTypedOverload BuildOverload(
+    private static Result<DuckTypedOverload> BuildOverload(
         MethodKeyed keyed,
         ImmutableArray<InvocationInfo> callSites,
         MethodDeclarationSyntax body,
@@ -299,7 +300,6 @@ internal static class MethodSpecialiser
             }
         }
 
-        var headers = DeclaringSource.DeclaringTypeHeaders(method, cancellationToken);
         var usings = DeclaringSource.DeclaringFileUsings(body);
 
         var conflicts = new List<GenerationError>();
@@ -313,28 +313,37 @@ internal static class MethodSpecialiser
             conflicts
         );
 
-        return new DuckTypedOverload(
-            keyed.MethodKey,
-            method.ContainingType.Name,
-            method.Name,
-            headers,
-            DeclaringSource.NamespaceName(method),
-            EquatableArray<string>.Create(usings),
-            DeclaringSource.AccessibilityOf(method),
-            method.IsStatic,
-            method.IsAsync,
-            method.IsExtensionMethod,
-            method.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-            EquatableArray<DuckTypedParameter>.Create(
-                method.Parameters.Select(static parameter => new DuckTypedParameter(
-                    parameter.Name,
-                    parameter.IsParams
-                ))
-            ),
-            DeclaringSource.Body(body),
-            EquatableArray<OverloadSignature>.Create(signatures),
-            EquatableArray<GenerationError>.Create(conflicts)
-        );
+        // a declaring type that is not partial has no header to replay, so the
+        // overload cannot be written. Every other stage is a Result, and this
+        // one is too.
+        return DeclaringSource
+            .DeclaringTypeHeaders(method, cancellationToken)
+            .FlatMap(headers =>
+                Result.Ok(
+                    new DuckTypedOverload(
+                        keyed.MethodKey,
+                        method.ContainingType.Name,
+                        method.Name,
+                        headers,
+                        DeclaringSource.NamespaceName(method),
+                        EquatableArray<string>.Create(usings),
+                        DeclaringSource.AccessibilityOf(method),
+                        method.IsStatic,
+                        method.IsAsync,
+                        method.IsExtensionMethod,
+                        method.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                        EquatableArray<DuckTypedParameter>.Create(
+                            method.Parameters.Select(static parameter => new DuckTypedParameter(
+                                parameter.Name,
+                                parameter.IsParams
+                            ))
+                        ),
+                        DeclaringSource.Body(body),
+                        EquatableArray<OverloadSignature>.Create(signatures),
+                        EquatableArray<GenerationError>.Create(conflicts)
+                    )
+                )
+            );
     }
 
     /// <summary>
@@ -667,11 +676,6 @@ internal static class MethodSpecialiser
     )
     {
         return method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken);
-    }
-
-    private static bool IsDuckTyped(ITypeParameterSymbol parameter)
-    {
-        return DuckTypedMethods.IsDuckTyped(parameter);
     }
 
     /// <summary>

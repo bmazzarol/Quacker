@@ -24,11 +24,9 @@ internal static class DeclaringSource
     /// </summary>
     /// <param name="method">The method being specialised.</param>
     /// <param name="cancellationToken">The cancellation token from the driver.</param>
-    /// <returns>One header per declaring type, outermost first.</returns>
-    /// <exception cref="LocatedFailureException">
-    /// Thrown when a declaring type is not partial.
-    /// </exception>
-    public static EquatableArray<string> DeclaringTypeHeaders(
+    /// <returns>One header per declaring type, outermost first, or the located
+    /// failure for the first declaring type that is not partial.</returns>
+    public static Result<EquatableArray<string>> DeclaringTypeHeaders(
         IMethodSymbol method,
         CancellationToken cancellationToken
     )
@@ -55,7 +53,11 @@ internal static class DeclaringSource
                 var blame = type
                     .DeclaringSyntaxReferences.FirstOrDefault()
                     ?.GetSyntax(cancellationToken);
-                throw Fail(Diagnostics.DeclaringTypeIsNotPartial, blame, type.Name);
+                return GenerationError.AtFormat(
+                    Diagnostics.DeclaringTypeIsNotPartial,
+                    blame,
+                    type.Name
+                );
             }
 
             headers.Add(Header(declaration, cancellationToken));
@@ -166,14 +168,5 @@ internal static class DeclaringSource
         var end = type.OpenBraceToken.Span.End;
 
         return text.ToString(new TextSpan(start, end - start));
-    }
-
-    private static LocatedFailureException Fail(
-        DiagnosticDescriptor descriptor,
-        SyntaxNode? node,
-        params string[] messageArgs
-    )
-    {
-        return new LocatedFailureException(GenerationError.AtFormat(descriptor, node, messageArgs));
     }
 }

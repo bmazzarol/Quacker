@@ -96,8 +96,15 @@ public sealed class SourceGenerator : IIncrementalGenerator
 
             foreach (var signature in overload.Signatures)
             {
-                var parameterKey =
-                    $"{overload.TypeName}.{overload.MethodName}({string.Join(",", signature.Parameters.Select(static parameter => parameter.Type))})";
+                // one join, used for both the identity of the parameter list and
+                // the message. Joining the same sequence twice doubles the work
+                // for a string that says the same thing
+                var parameterTypes = string.Join(
+                    ", ",
+                    signature.Parameters.Select(static parameter => parameter.Type)
+                );
+
+                var parameterKey = $"{overload.TypeName}.{overload.MethodName}({parameterTypes})";
 
                 if (!emitted.Add(parameterKey))
                 {
@@ -108,7 +115,7 @@ public sealed class SourceGenerator : IIncrementalGenerator
                     spc.ReportDiagnostics(
                         GenerationError.Unlocated(
                             Diagnostics.OverloadAlreadyExists,
-                            $"{overload.MethodName} already has an overload taking {string.Join(", ", signature.Parameters.Select(static parameter => parameter.Type))}"
+                            $"{overload.MethodName} already has an overload taking {parameterTypes}"
                         )
                     );
 

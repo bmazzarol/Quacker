@@ -59,7 +59,9 @@ internal static class OverloadEmitter
             builder.AppendLine();
         }
 
-        builder.Append(new string(' ', overload.TypeHeaders.Count * 4));
+        // the indent is written straight into the buffer. Building the space
+        // run as a string first would allocate one per overload
+        builder.Append(' ', overload.TypeHeaders.Count * 4);
 
         if (!string.IsNullOrEmpty(overload.Accessibility))
         {
