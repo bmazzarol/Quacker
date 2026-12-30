@@ -43,7 +43,7 @@ internal static class MethodSpecialiser
         return Result.Capture(
             () => Analyse(keyed, callSites, declaration, cancellationToken).Unwrap(),
             declaration,
-            QuackerDiagnostics.GeneratorFailure,
+            Diagnostics.GeneratorFailure,
             keyed.Method.Name
         );
     }
@@ -68,7 +68,7 @@ internal static class MethodSpecialiser
                 decl is not null
                     ? null
                     : GenerationError.Unlocated(
-                        QuackerDiagnostics.GeneratorFailure,
+                        Diagnostics.GeneratorFailure,
                         $"{method.Name} has no declaration to generate from."
                     )
             )
@@ -77,16 +77,12 @@ internal static class MethodSpecialiser
                 // to extend with an overload
                 method.ContainingSymbol is ITypeSymbol
                     ? null
-                    : Failure(
-                        QuackerDiagnostics.DuckTypedMethodHasNoDeclaringType,
-                        decl,
-                        method.Name
-                    )
+                    : Failure(Diagnostics.DuckTypedMethodHasNoDeclaringType, decl, method.Name)
             )
             .Guard(decl =>
                 method.ContainingType.TypeKind != TypeKind.Interface
                     ? null
-                    : Failure(QuackerDiagnostics.DuckTypedMethodInInterface, decl, method.Name)
+                    : Failure(Diagnostics.DuckTypedMethodInInterface, decl, method.Name)
             );
 
         // The query binds the stages: the declaration becomes the method body
@@ -112,7 +108,7 @@ internal static class MethodSpecialiser
         return declared.FlatMap(decl =>
             Result.Cast<MethodDeclarationSyntax>(
                 decl,
-                Failure(QuackerDiagnostics.GeneratorFailure, decl, method.Name)
+                Failure(Diagnostics.GeneratorFailure, decl, method.Name)
             )
         );
     }
@@ -173,12 +169,7 @@ internal static class MethodSpecialiser
 
         return unfillable.Length == 0
             ? null
-            : Failure(
-                QuackerDiagnostics.DuckTypedParameterNotUsed,
-                body,
-                method.Name,
-                unfillable[0]
-            );
+            : Failure(Diagnostics.DuckTypedParameterNotUsed, body, method.Name, unfillable[0]);
     }
 
     /// <summary>
@@ -195,7 +186,7 @@ internal static class MethodSpecialiser
             if (parameter.RefKind != RefKind.None)
             {
                 return Failure(
-                    QuackerDiagnostics.DuckTypedMethodHasByReferenceParameter,
+                    Diagnostics.DuckTypedMethodHasByReferenceParameter,
                     body,
                     method.Name,
                     parameter.Name
@@ -220,12 +211,7 @@ internal static class MethodSpecialiser
 
         return outside is null
             ? null
-            : Failure(
-                QuackerDiagnostics.DuckTypedParameterOutsideParameters,
-                body,
-                method.Name,
-                outside
-            );
+            : Failure(Diagnostics.DuckTypedParameterOutsideParameters, body, method.Name, outside);
     }
 
     /// <summary>
@@ -239,7 +225,7 @@ internal static class MethodSpecialiser
     )
     {
         return body.Body is null && body.ExpressionBody is null
-            ? Failure(QuackerDiagnostics.DuckTypedMethodHasNoBody, body, method.Name)
+            ? Failure(Diagnostics.DuckTypedMethodHasNoBody, body, method.Name)
             : null;
     }
 
@@ -262,7 +248,7 @@ internal static class MethodSpecialiser
         return unfilled is null
             ? null
             : Failure(
-                QuackerDiagnostics.DuckTypedMethodHasOtherTypeParameters,
+                Diagnostics.DuckTypedMethodHasOtherTypeParameters,
                 body,
                 method.Name,
                 unfilled.Name
@@ -433,7 +419,7 @@ internal static class MethodSpecialiser
                     // where the author can see why nothing was generated.
                     conflicts.Add(
                         GenerationError.AtFormat(
-                            QuackerDiagnostics.CallSiteArgumentHasNoType,
+                            Diagnostics.CallSiteArgumentHasNoType,
                             declaration,
                             method.Name,
                             method.Parameters[index].Name
@@ -479,7 +465,7 @@ internal static class MethodSpecialiser
                 {
                     conflicts.Add(
                         GenerationError.AtFormat(
-                            QuackerDiagnostics.CallSiteArgumentHasNoType,
+                            Diagnostics.CallSiteArgumentHasNoType,
                             declaration,
                             method.Name,
                             name
@@ -525,7 +511,7 @@ internal static class MethodSpecialiser
                 // reported instead.
                 conflicts.Add(
                     GenerationError.AtFormat(
-                        QuackerDiagnostics.OverloadAlreadyExists,
+                        Diagnostics.OverloadAlreadyExists,
                         declaration,
                         method.Name,
                         string.Join(", ", types)
@@ -746,7 +732,7 @@ internal static class MethodSpecialiser
                 var blame = type
                     .DeclaringSyntaxReferences.FirstOrDefault()
                     ?.GetSyntax(cancellationToken);
-                throw Fail(QuackerDiagnostics.DeclaringTypeIsNotPartial, blame, type.Name);
+                throw Fail(Diagnostics.DeclaringTypeIsNotPartial, blame, type.Name);
             }
 
             headers.Add(Header(declaration, cancellationToken));

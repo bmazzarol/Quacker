@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 using Firebreak;
 using Microsoft.CodeAnalysis;
 using Pasted;
@@ -56,62 +57,75 @@ public sealed class SourceGenerator : IIncrementalGenerator
         var overloads = duckTypedMethods
             .Combine(everyCallSite)
             .Select(
-                static (pair, token) => MethodSpecialiser.Specialise(pair.Item1, pair.Item2, token)
+                static (pair, token) => MethodSpecialiser.Specialise(pair.Left, pair.Right, token)
             )
             .PartitionResults();
 
-        context.RegisterSourceOutput(
-            overloads,
-            (spc, partition) =>
+        context.RegisterSourceOutput(overloads, EmitPass);
+    }
+
+    /// <summary>
+    /// Emits every overload built in this pass. Hint names are claimed per pass,
+    /// because Roslyn compares them without regard to case and a collision
+    /// drops the whole output, and two methods asking for the same parameter
+    /// list are reported rather than written twice.
+    /// </summary>
+    /// <param name="spc">The source production context for this pass.</param>
+    /// <param name="partition">The overloads that built, and the failures.</param>
+    private static void EmitPass(
+        SourceProductionContext spc,
+        PartitionedResult<DuckTypedOverload> partition
+    )
+    {
+        spc.ReportDiagnostics(partition.Errors);
+
+        // hint names are claimed per pass. Roslyn compares them without
+        // regard to case and a collision drops the whole output
+        var hintNames = new HintNameRegistry();
+
+        // two duck typed methods of the same name can ask for the same
+        // parameter list, and only one of them may be written
+        var emitted = new HashSet<string>(StringComparer.Ordinal);
+
+        // one builder for the whole pass; Render clears it before writing
+        var builder = new StringBuilder();
+
+        foreach (var overload in partition.Values)
+        {
+            spc.ReportDiagnostics(overload.Warnings);
+
+            foreach (var signature in overload.Signatures)
             {
-                spc.ReportDiagnostics(partition.Errors);
+                var parameterKey =
+                    $"{overload.TypeName}.{overload.MethodName}({string.Join(",", signature.Parameters.Select(static parameter => parameter.Type))})";
 
-                // hint names are claimed per pass. Roslyn compares them without
-                // regard to case and a collision drops the whole output
-                var hintNames = new HintNameRegistry();
-
-                // two duck typed methods of the same name can ask for the same
-                // parameter list, and only one of them may be written
-                var emitted = new HashSet<string>(StringComparer.Ordinal);
-
-                foreach (var overload in partition.Values)
+                if (!emitted.Add(parameterKey))
                 {
-                    spc.ReportDiagnostics(overload.Warnings);
+                    // two duck typed methods in the same type asking for
+                    // the same parameter list. Only one copy can exist, so
+                    // the second one is not generated and the author needs
+                    // to know about it.
+                    spc.ReportDiagnostics(
+                        GenerationError.Unlocated(
+                            Diagnostics.OverloadAlreadyExists,
+                            $"{overload.MethodName} already has an overload taking {string.Join(", ", signature.Parameters.Select(static parameter => parameter.Type))}"
+                        )
+                    );
 
-                    foreach (var signature in overload.Signatures)
-                    {
-                        var parameterKey =
-                            $"{overload.TypeName}.{overload.MethodName}({string.Join(",", signature.Parameters.Select(static parameter => parameter.Type))})";
-
-                        if (!emitted.Add(parameterKey))
-                        {
-                            // two duck typed methods in the same type asking for
-                            // the same parameter list. Only one copy can exist, so
-                            // the second one is not generated and the author needs
-                            // to know about it.
-                            spc.ReportDiagnostics(
-                                GenerationError.Unlocated(
-                                    QuackerDiagnostics.OverloadAlreadyExists,
-                                    $"{overload.MethodName} already has an overload taking {string.Join(", ", signature.Parameters.Select(static parameter => parameter.Type))}"
-                                )
-                            );
-
-                            continue;
-                        }
-
-                        spc.AddSourceOrReport(
-                            hintNames,
-                            OverloadEmitter.HintName(overload, signature),
-                            Result.Capture(
-                                () => OverloadEmitter.Render(overload, signature),
-                                null,
-                                QuackerDiagnostics.GeneratorFailure,
-                                $"{overload.MethodName}({overload.TypeName})"
-                            )
-                        );
-                    }
+                    continue;
                 }
+
+                spc.AddSourceOrReport(
+                    hintNames,
+                    OverloadEmitter.HintName(overload, signature),
+                    Result.Capture(
+                        () => OverloadEmitter.Render(builder, overload, signature),
+                        null,
+                        Diagnostics.GeneratorFailure,
+                        $"{overload.MethodName}({overload.TypeName})"
+                    )
+                );
             }
-        );
+        }
     }
 }

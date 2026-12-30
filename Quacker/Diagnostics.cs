@@ -11,7 +11,7 @@ namespace Quacker;
 /// lands on the code that caused it: the declaration when the declaration is the
 /// problem, the call when the call is.
 /// </remarks>
-public static class QuackerDiagnostics
+public static class Diagnostics
 {
     private const string Category = "Quacker";
 

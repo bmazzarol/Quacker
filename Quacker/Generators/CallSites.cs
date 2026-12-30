@@ -43,7 +43,7 @@ internal static class CallSites
         return Result.Capture(
             () => Resolve(invocation, model, token),
             invocation,
-            QuackerDiagnostics.GeneratorFailure,
+            Diagnostics.GeneratorFailure,
             invocation.Expression.ToString()
         );
     }
@@ -89,7 +89,7 @@ internal static class CallSites
             // call gets the squiggle rather than quietly producing no member.
             throw new LocatedFailureException(
                 GenerationError.AtFormat(
-                    QuackerDiagnostics.CallSiteArgumentHasNoType,
+                    Diagnostics.CallSiteArgumentHasNoType,
                     invocation,
                     symbol.Name,
                     definition.Parameters[0].Name
@@ -143,7 +143,7 @@ internal static class CallSites
                 // still a type parameter. There is no concrete type to write.
                 throw new LocatedFailureException(
                     GenerationError.AtFormat(
-                        QuackerDiagnostics.CallSitePassesTypeParameter,
+                        Diagnostics.CallSitePassesTypeParameter,
                         invocation,
                         symbol.Name,
                         argument.Name
@@ -232,10 +232,7 @@ internal static class CallSites
             // with a type parameter in it.
             if (argument >= argumentTypes.Length)
             {
-                return new CallSiteIssue(
-                    QuackerDiagnostics.CallSiteArgumentHasNoType,
-                    parameter.Name
-                );
+                return new CallSiteIssue(Diagnostics.CallSiteArgumentHasNoType, parameter.Name);
             }
 
             var argumentType = argumentTypes[argument];
@@ -248,18 +245,12 @@ internal static class CallSites
                     ? passed.Name
                     : typeParameter.Name;
 
-                return new CallSiteIssue(
-                    QuackerDiagnostics.CallSitePassesTypeParameter,
-                    passedName
-                );
+                return new CallSiteIssue(Diagnostics.CallSitePassesTypeParameter, passedName);
             }
 
             if (argumentType is null || argumentType.TypeKind == TypeKind.Error)
             {
-                return new CallSiteIssue(
-                    QuackerDiagnostics.CallSiteArgumentHasNoType,
-                    typeParameter.Name
-                );
+                return new CallSiteIssue(Diagnostics.CallSiteArgumentHasNoType, typeParameter.Name);
             }
         }
 
