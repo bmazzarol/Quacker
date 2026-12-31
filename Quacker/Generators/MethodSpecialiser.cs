@@ -1,12 +1,9 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Text;
 using Firebreak;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Text;
 using Quacker.Models;
 
 namespace Quacker.Generators;
@@ -37,15 +34,18 @@ internal static class MethodSpecialiser
     {
         var declaration = Declaration(keyed.Method, cancellationToken);
 
-        return FirebreakPipeline.Capture(
-            () => Analyse(keyed, callSites, declaration, cancellationToken),
+        // Analyse is a Result pipeline now, so its failure is a value. Unwrap
+        // throws it back as a LocatedFailureException at this boundary, and
+        // Capture turns it into the diagnostic, keeping the located payload.
+        return Result.Capture(
+            () => Analyse(keyed, callSites, declaration, cancellationToken).Unwrap(),
             declaration,
-            QuackerDiagnostics.GeneratorFailure,
+            Diagnostics.GeneratorFailure,
             keyed.Method.Name
         );
     }
 
-    private static DuckTypedOverload Analyse(
+    private static Result<DuckTypedOverload> Analyse(
         MethodKeyed keyed,
         ImmutableArray<InvocationInfo> callSites,
         SyntaxNode? declaration,
@@ -54,48 +54,97 @@ internal static class MethodSpecialiser
     {
         var method = keyed.Method;
 
-        if (declaration is null)
-            throw new LocatedFailureException(
-                GenerationError.Unlocated(
-                    QuackerDiagnostics.GeneratorFailure,
-                    $"{method.Name} has no declaration to generate from."
-                )
+        // The declaration checks are guards over the declaration the stage
+        // produced: each keeps the value and fails with the located problem
+        // when the method is not the shape Quacker can specialise. A stage
+        // that already failed passes through untouched, so a guard never
+        // double-reports.
+        var declared = Result
+            .Ok(declaration)
+            .Guard(decl =>
+                decl is not null
+                    ? null
+                    : GenerationError.Unlocated(
+                        Diagnostics.GeneratorFailure,
+                        $"{method.Name} has no declaration to generate from."
+                    )
+            )
+            .Guard(decl =>
+                // a local function has no type of its own, so there is nothing
+                // to extend with an overload
+                method.ContainingSymbol is ITypeSymbol
+                    ? null
+                    : Failure(Diagnostics.DuckTypedMethodHasNoDeclaringType, decl, method.Name)
+            )
+            .Guard(decl =>
+                method.ContainingType.TypeKind != TypeKind.Interface
+                    ? null
+                    : Failure(Diagnostics.DuckTypedMethodInInterface, decl, method.Name)
             );
 
-        if (method.ContainingSymbol is not ITypeSymbol)
-        {
-            // a local function has no type of its own, so there is nothing to
-            // extend with an overload
-            throw Fail(
-                QuackerDiagnostics.DuckTypedMethodHasNoDeclaringType,
-                declaration,
-                method.Name
-            );
-        }
+        // The query binds the stages: the declaration becomes the method body
+        // Quacker copies, the shape checks decide whether the method is one
+        // Quacker can specialise, and the call sites produce the overload. An
+        // error at any stage short-circuits the rest, exactly as the throwing
+        // style did.
+        return from body in MethodBodyOf(declared, method)
+            from shape in Shape(method, body)
+            from overload in BuildOverload(keyed, callSites, shape, cancellationToken)
+            select overload;
+    }
 
-        if (method.ContainingType.TypeKind == TypeKind.Interface)
-        {
-            throw Fail(QuackerDiagnostics.DuckTypedMethodInInterface, declaration, method.Name);
-        }
-
-        if (declaration is not MethodDeclarationSyntax body)
-        {
-            throw Fail(QuackerDiagnostics.GeneratorFailure, declaration, method.Name);
-        }
-
-        var duckTyped = method
-            .TypeParameters.Where(static parameter => IsDuckTyped(parameter))
-            .ToImmutableArray();
-
-        var duckTypedNames = new HashSet<string>(
-            duckTyped.Select(static parameter => parameter.Name),
-            StringComparer.Ordinal
+    /// <summary>
+    /// The declaration as the method body Quacker copies. A declaration that
+    /// is not a method has nothing to copy, so the stage narrows it with
+    /// <c>Result.Cast</c> and fails rather than guessing.
+    /// </summary>
+    private static Result<MethodDeclarationSyntax> MethodBodyOf(
+        Result<SyntaxNode?> declared,
+        IMethodSymbol method
+    )
+    {
+        return declared.FlatMap(decl =>
+            Result.Cast<MethodDeclarationSyntax>(
+                decl,
+                Failure(Diagnostics.GeneratorFailure, decl, method.Name)
+            )
         );
+    }
 
-        // a duck typed type parameter is filled from the parameter that is
-        // exactly that type. Where it only appears inside another type, such as
-        // List<T>, the type the compiler worked out for the call is used instead.
-        var affected = new List<int>();
+    /// <summary>
+    /// The shape checks, asked all at once. A duck typed parameter no parameter
+    /// uses, a parameter passed by reference, a duck typed name outside the
+    /// parameter list, a method with no body to copy, and a type parameter
+    /// Quacker cannot fill would each stop the specialisation, and the author
+    /// sees every one of them rather than one per recompile.
+    /// </summary>
+    private static Result<MethodDeclarationSyntax> Shape(
+        IMethodSymbol method,
+        MethodDeclarationSyntax body
+    )
+    {
+        return Result.Validate(
+            body,
+            candidate => UnfillableDuckTypedName(method, candidate),
+            candidate => ByReferenceParameter(method, candidate),
+            candidate => DuckTypedNameOutsideParameters(method, candidate),
+            candidate => HasBodyToCopy(method, candidate),
+            candidate => UnfilledTypeParameter(method, candidate)
+        );
+    }
+
+    /// <summary>
+    /// The duck typed name no parameter or default value mentions, or null when
+    /// every duck typed name is filled. The attribute is on a type parameter no
+    /// parameter is exactly that type, so there is nothing a call site could
+    /// specialise.
+    /// </summary>
+    private static GenerationError? UnfillableDuckTypedName(
+        IMethodSymbol method,
+        MethodDeclarationSyntax body
+    )
+    {
+        var duckTypedNames = DuckTypedNames(method);
         var mentioned = new HashSet<string>(StringComparer.Ordinal);
 
         for (var index = 0; index < method.Parameters.Length; index++)
@@ -106,15 +155,144 @@ internal static class MethodSpecialiser
 
             foreach (
                 var name in duckTypedNames.Where(name =>
-                    Mentions(display, name) || Mentions(@default ?? string.Empty, name)
+                    TypeSubstitution.Mentions(display, name)
+                    || TypeSubstitution.Mentions(@default ?? string.Empty, name)
                 )
             )
             {
                 mentioned.Add(name);
             }
+        }
 
+        var unfillable = duckTypedNames.Where(name => !mentioned.Contains(name)).ToImmutableArray();
+
+        return unfillable.Length == 0
+            ? null
+            : Failure(Diagnostics.DuckTypedParameterNotUsed, body, method.Name, unfillable[0]);
+    }
+
+    /// <summary>
+    /// A parameter passed by reference, or null when none is. A byref slot has
+    /// no type the call site could fill.
+    /// </summary>
+    private static GenerationError? ByReferenceParameter(
+        IMethodSymbol method,
+        MethodDeclarationSyntax body
+    )
+    {
+        foreach (var parameter in method.Parameters)
+        {
+            if (parameter.RefKind != RefKind.None)
+            {
+                return Failure(
+                    Diagnostics.DuckTypedMethodHasByReferenceParameter,
+                    body,
+                    method.Name,
+                    parameter.Name
+                );
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// A duck typed name the return type or the body still names, or null when
+    /// the name stays inside the parameter list. The generated overload is not
+    /// generic, so a name outside the parameters would not compile.
+    /// </summary>
+    private static GenerationError? DuckTypedNameOutsideParameters(
+        IMethodSymbol method,
+        MethodDeclarationSyntax body
+    )
+    {
+        var outside = OutsideParameters(method, DuckTypedNames(method), body);
+
+        return outside is null
+            ? null
+            : Failure(Diagnostics.DuckTypedParameterOutsideParameters, body, method.Name, outside);
+    }
+
+    /// <summary>
+    /// A method with no body to copy, or null when there is one. An abstract or
+    /// extern method has nothing to copy, and an overload without a body is not
+    /// a member anybody can call.
+    /// </summary>
+    private static GenerationError? HasBodyToCopy(
+        IMethodSymbol method,
+        MethodDeclarationSyntax body
+    )
+    {
+        return body.Body is null && body.ExpressionBody is null
+            ? Failure(Diagnostics.DuckTypedMethodHasNoBody, body, method.Name)
+            : null;
+    }
+
+    /// <summary>
+    /// A type parameter Quacker cannot fill, or null when every type parameter
+    /// is duck typed. The generated overload is not generic, so a type parameter
+    /// left dangling would not compile.
+    /// </summary>
+    private static GenerationError? UnfilledTypeParameter(
+        IMethodSymbol method,
+        MethodDeclarationSyntax body
+    )
+    {
+        var duckTypedNames = DuckTypedNames(method);
+
+        var unfilled = method.TypeParameters.FirstOrDefault(parameter =>
+            !duckTypedNames.Contains(parameter.Name)
+        );
+
+        return unfilled is null
+            ? null
+            : Failure(
+                Diagnostics.DuckTypedMethodHasOtherTypeParameters,
+                body,
+                method.Name,
+                unfilled.Name
+            );
+    }
+
+    /// <summary>
+    /// The names of the duck typed type parameters of the method.
+    /// </summary>
+    private static HashSet<string> DuckTypedNames(IMethodSymbol method)
+    {
+        return new HashSet<string>(
+            method
+                .TypeParameters.Where(static parameter => DuckTypedMethods.IsDuckTyped(parameter))
+                .Select(static parameter => parameter.Name),
+            StringComparer.Ordinal
+        );
+    }
+
+    /// <summary>
+    /// The overload the call sites produce. Every shape problem is already
+    /// behind this stage, so what is left is the work: the headers the
+    /// declaring type needs, the usings the file has, and the parameter lists
+    /// the call sites ask for, with the conflicts a call site could not fill
+    /// reported beside them.
+    /// </summary>
+    private static Result<DuckTypedOverload> BuildOverload(
+        MethodKeyed keyed,
+        ImmutableArray<InvocationInfo> callSites,
+        MethodDeclarationSyntax body,
+        CancellationToken cancellationToken
+    )
+    {
+        var method = keyed.Method;
+        var duckTypedNames = DuckTypedNames(method);
+
+        // a duck typed type parameter is filled from the parameter that is
+        // exactly that type. Where it only appears inside another type, such as
+        // List<T>, the type the compiler worked out for the call is used instead.
+        var affected = new List<int>();
+
+        for (var index = 0; index < method.Parameters.Length; index++)
+        {
             if (
-                parameter.Type is ITypeParameterSymbol typeParameter
+                method.Parameters[index].Type is ITypeParameterSymbol typeParameter
                 && duckTypedNames.Contains(typeParameter.Name)
             )
             {
@@ -122,72 +300,7 @@ internal static class MethodSpecialiser
             }
         }
 
-        var unfillable = duckTyped
-            .Select(static parameter => parameter.Name)
-            .Where(name => !mentioned.Contains(name))
-            .ToImmutableArray();
-
-        if (unfillable.Length > 0)
-        {
-            // the attribute is on a type parameter no parameter is exactly that
-            // type, so there is nothing a call site could specialise
-            throw Fail(
-                QuackerDiagnostics.DuckTypedParameterNotUsed,
-                declaration,
-                method.Name,
-                unfillable[0]
-            );
-        }
-
-        foreach (var parameter in method.Parameters)
-        {
-            if (parameter.RefKind != RefKind.None)
-            {
-                throw Fail(
-                    QuackerDiagnostics.DuckTypedMethodHasByReferenceParameter,
-                    declaration,
-                    method.Name,
-                    parameter.Name
-                );
-            }
-        }
-
-        var outside = OutsideParameters(method, duckTypedNames, body);
-        if (outside is not null)
-        {
-            throw Fail(
-                QuackerDiagnostics.DuckTypedParameterOutsideParameters,
-                declaration,
-                method.Name,
-                outside
-            );
-        }
-
-        if (body.Body is null && body.ExpressionBody is null)
-        {
-            // an abstract or extern method has nothing to copy, and an overload
-            // without a body is not a member anybody can call
-            throw Fail(QuackerDiagnostics.DuckTypedMethodHasNoBody, declaration, method.Name);
-        }
-
-        var unfilled = method.TypeParameters.FirstOrDefault(parameter =>
-            !duckTypedNames.Contains(parameter.Name)
-        );
-
-        if (unfilled is not null)
-        {
-            // the generated overload is not generic, so a type parameter Quacker
-            // cannot fill would be left dangling in the generated code
-            throw Fail(
-                QuackerDiagnostics.DuckTypedMethodHasOtherTypeParameters,
-                declaration,
-                method.Name,
-                unfilled.Name
-            );
-        }
-
-        var headers = DeclaringTypeHeaders(method, cancellationToken);
-        var usings = DeclaringFileUsings(declaration);
+        var usings = DeclaringSource.DeclaringFileUsings(body);
 
         var conflicts = new List<GenerationError>();
         var signatures = Signatures(
@@ -200,28 +313,37 @@ internal static class MethodSpecialiser
             conflicts
         );
 
-        return new DuckTypedOverload(
-            keyed.MethodKey,
-            method.ContainingType.Name,
-            method.Name,
-            headers,
-            NamespaceName(method),
-            EquatableArray<string>.Create(usings),
-            AccessibilityOf(method),
-            method.IsStatic,
-            method.IsAsync,
-            method.IsExtensionMethod,
-            method.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-            EquatableArray<DuckTypedParameter>.Create(
-                method.Parameters.Select(static parameter => new DuckTypedParameter(
-                    parameter.Name,
-                    parameter.IsParams
-                ))
-            ),
-            Body(body),
-            EquatableArray<OverloadSignature>.Create(signatures),
-            EquatableArray<GenerationError>.Create(conflicts)
-        );
+        // a declaring type that is not partial has no header to replay, so the
+        // overload cannot be written. Every other stage is a Result, and this
+        // one is too.
+        return DeclaringSource
+            .DeclaringTypeHeaders(method, cancellationToken)
+            .FlatMap(headers =>
+                Result.Ok(
+                    new DuckTypedOverload(
+                        keyed.MethodKey,
+                        method.ContainingType.Name,
+                        method.Name,
+                        headers,
+                        DeclaringSource.NamespaceName(method),
+                        EquatableArray<string>.Create(usings),
+                        DeclaringSource.AccessibilityOf(method),
+                        method.IsStatic,
+                        method.IsAsync,
+                        method.IsExtensionMethod,
+                        method.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                        EquatableArray<DuckTypedParameter>.Create(
+                            method.Parameters.Select(static parameter => new DuckTypedParameter(
+                                parameter.Name,
+                                parameter.IsParams
+                            ))
+                        ),
+                        DeclaringSource.Body(body),
+                        EquatableArray<OverloadSignature>.Create(signatures),
+                        EquatableArray<GenerationError>.Create(conflicts)
+                    )
+                )
+            );
     }
 
     /// <summary>
@@ -304,7 +426,7 @@ internal static class MethodSpecialiser
                     // where the author can see why nothing was generated.
                     conflicts.Add(
                         GenerationError.AtFormat(
-                            QuackerDiagnostics.CallSiteArgumentHasNoType,
+                            Diagnostics.CallSiteArgumentHasNoType,
                             declaration,
                             method.Name,
                             method.Parameters[index].Name
@@ -350,7 +472,7 @@ internal static class MethodSpecialiser
                 {
                     conflicts.Add(
                         GenerationError.AtFormat(
-                            QuackerDiagnostics.CallSiteArgumentHasNoType,
+                            Diagnostics.CallSiteArgumentHasNoType,
                             declaration,
                             method.Name,
                             name
@@ -377,7 +499,7 @@ internal static class MethodSpecialiser
             {
                 parameters.Add(
                     new ParameterSignature(
-                        Substitute(types[index], filled),
+                        TypeSubstitution.Substitute(types[index], filled),
                         DefaultValue(declaration, index, filled)
                     )
                 );
@@ -396,7 +518,7 @@ internal static class MethodSpecialiser
                 // reported instead.
                 conflicts.Add(
                     GenerationError.AtFormat(
-                        QuackerDiagnostics.OverloadAlreadyExists,
+                        Diagnostics.OverloadAlreadyExists,
                         declaration,
                         method.Name,
                         string.Join(", ", types)
@@ -439,100 +561,13 @@ internal static class MethodSpecialiser
             return null;
         }
 
-        var text = Substitute(value.ToString(), filled);
+        var text = TypeSubstitution.Substitute(value.ToString(), filled);
 
         // a duck typed parameter accepts null, so a default of `default` or
         // `null` stays a null default in the copy. Against a concrete reference
         // type that is a null in a non nullable slot, which the compiler warns
         // about. The forgiveness operator says the copy means it.
         return text is "default" or "null" ? text + "!" : text;
-    }
-
-    /// <summary>
-    /// The duck typed names in a parameter type or default value written with the
-    /// types the call site supplied.
-    /// </summary>
-    private static string Substitute(
-        string text,
-        IReadOnlyCollection<(string Name, string Type)> filled
-    )
-    {
-        foreach (var (name, type) in filled)
-        {
-            text = ReplaceToken(text, name, type);
-        }
-
-        return text;
-    }
-
-    /// <summary>
-    /// One identifier in a display string written with the type it was filled
-    /// with. Identifiers either side of it are left alone, so Task is never
-    /// mistaken for T.
-    /// </summary>
-    private static string ReplaceToken(string text, string name, string replacement)
-    {
-        var builder = new StringBuilder(text.Length);
-        var index = 0;
-
-        while (index < text.Length)
-        {
-            if (IsIdentifierStart(text[index]))
-            {
-                var end = index;
-
-                while (end < text.Length && IsIdentifierPart(text[end]))
-                {
-                    end++;
-                }
-
-                var token = text.Substring(index, end - index);
-                builder.Append(
-                    string.Equals(token, name, StringComparison.Ordinal) ? replacement : token
-                );
-                index = end;
-                continue;
-            }
-
-            builder.Append(text[index]);
-            index++;
-        }
-
-        return builder.ToString();
-    }
-
-    /// <summary>
-    /// Whether a display string contains an identifier on its own. Task is not a
-    /// match for T, and List&lt;T&gt; is a match for T.
-    /// </summary>
-    private static bool Mentions(string text, string name)
-    {
-        var index = text.IndexOf(name, StringComparison.Ordinal);
-
-        while (index >= 0)
-        {
-            var before = index == 0 ? '\0' : text[index - 1];
-            var after = index + name.Length >= text.Length ? '\0' : text[index + name.Length];
-
-            if (!IsIdentifierPart(before) && !IsIdentifierPart(after))
-            {
-                return true;
-            }
-
-            index = text.IndexOf(name, index + 1, StringComparison.Ordinal);
-        }
-
-        return false;
-    }
-
-    private static bool IsIdentifierStart(char value)
-    {
-        return char.IsLetter(value) || value == '_';
-    }
-
-    private static bool IsIdentifierPart(char value)
-    {
-        return char.IsLetterOrDigit(value) || value == '_';
     }
 
     /// <summary>
@@ -584,74 +619,6 @@ internal static class MethodSpecialiser
         }
 
         return false;
-    }
-
-    /// <summary>
-    /// The text of every type the method sits in, outermost first. Each one has
-    /// to be partial or the generated declaration is a duplicate.
-    /// </summary>
-    private static EquatableArray<string> DeclaringTypeHeaders(
-        IMethodSymbol method,
-        CancellationToken cancellationToken
-    )
-    {
-        var types = new List<ITypeSymbol>();
-        var symbol = method.ContainingSymbol;
-
-        while (symbol is ITypeSymbol type)
-        {
-            types.Add(type);
-            symbol = type.ContainingSymbol;
-        }
-
-        types.Reverse();
-
-        var headers = new List<string>(types.Count);
-
-        foreach (var type in types)
-        {
-            var declaration = PartialDeclaration(type, cancellationToken);
-
-            if (declaration is null)
-            {
-                var blame = type
-                    .DeclaringSyntaxReferences.FirstOrDefault()
-                    ?.GetSyntax(cancellationToken);
-                throw Fail(QuackerDiagnostics.DeclaringTypeIsNotPartial, blame, type.Name);
-            }
-
-            headers.Add(Header(declaration, cancellationToken));
-        }
-
-        return EquatableArray<string>.Create(headers);
-    }
-
-    private static TypeDeclarationSyntax? PartialDeclaration(
-        ITypeSymbol type,
-        CancellationToken cancellationToken
-    )
-    {
-        foreach (var reference in type.DeclaringSyntaxReferences)
-        {
-            if (
-                reference.GetSyntax(cancellationToken) is TypeDeclarationSyntax declaration
-                && declaration.Modifiers.Any(SyntaxKind.PartialKeyword)
-            )
-            {
-                return declaration;
-            }
-        }
-
-        return null;
-    }
-
-    private static string Header(TypeDeclarationSyntax type, CancellationToken cancellationToken)
-    {
-        var text = type.SyntaxTree.GetText(cancellationToken);
-        var start = type.GetFirstToken(includeZeroWidth: true).FullSpan.Start;
-        var end = type.OpenBraceToken.Span.End;
-
-        return text.ToString(new TextSpan(start, end - start));
     }
 
     /// <summary>
@@ -711,76 +678,13 @@ internal static class MethodSpecialiser
         return method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken);
     }
 
-    private static string Body(MethodDeclarationSyntax declaration)
-    {
-        if (declaration.Body is not null)
-        {
-            return declaration.Body.ToFullString();
-        }
-
-        // an expression body becomes a block so the generated method reads like
-        // the one it was copied from
-        var expression = declaration.ExpressionBody?.Expression.ToString() ?? string.Empty;
-
-        return string.Equals(declaration.ReturnType.ToString(), "void", StringComparison.Ordinal)
-            ? $" {{ {expression}; }}"
-            : $" {{ return {expression}; }}";
-    }
-
-    private static string NamespaceName(IMethodSymbol method)
-    {
-        var namespaceSymbol = method.ContainingNamespace;
-
-        return namespaceSymbol is null || namespaceSymbol.IsGlobalNamespace
-            ? string.Empty
-            : namespaceSymbol.ToDisplayString();
-    }
-
     /// <summary>
-    /// The using directives of the file the method was written in.
+    /// The located failure a guard or a stage reports, without the exception
+    /// wrapper the throwing style needed.
     /// </summary>
-    /// <remarks>
-    /// The body is replayed word for word, so a name the author wrote as
-    /// <c>Console</c> only compiles in the generated copy if the import that
-    /// made it resolve is in scope there too.
-    /// </remarks>
-    private static IEnumerable<string> DeclaringFileUsings(SyntaxNode declaration)
-    {
-        if (declaration.SyntaxTree.GetRoot() is not CompilationUnitSyntax root)
-        {
-            return Enumerable.Empty<string>();
-        }
-
-        return root
-            .Usings.Select(static usingDirective => usingDirective.ToString())
-            .Distinct(StringComparer.Ordinal);
-    }
-
-    private static string AccessibilityOf(IMethodSymbol method)
-    {
-        return method.DeclaredAccessibility switch
-        {
-            Accessibility.Public => "public",
-            Accessibility.Internal => "internal",
-            Accessibility.Private => "private",
-            Accessibility.Protected => "protected",
-            Accessibility.ProtectedOrInternal => "protected internal",
-            Accessibility.ProtectedAndInternal => "private protected",
-            _ => string.Empty,
-        };
-    }
-
-    private static bool IsDuckTyped(ITypeParameterSymbol parameter)
-    {
-        return DuckTypedMethods.IsDuckTyped(parameter);
-    }
-
-    private static LocatedFailureException Fail(
+    private static GenerationError Failure(
         DiagnosticDescriptor descriptor,
         SyntaxNode? node,
         params string[] messageArgs
-    )
-    {
-        return new LocatedFailureException(GenerationError.AtFormat(descriptor, node, messageArgs));
-    }
+    ) => GenerationError.AtFormat(descriptor, node, messageArgs);
 }
